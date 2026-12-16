@@ -1,0 +1,62 @@
+rules_version = '2';
+
+// Miami Gardens Smash Night
+// - Anyone can read the player list and the bracket.
+// - A player registers with an anonymous sign-in: one entry per device, which they can edit or withdraw.
+// - Contact details are readable only by the TO.
+// - Only the TO's Google account can change payments, check-in, seeding and results.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'manuelcosta3692@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+    function statePath() { return /databases/$(database)/documents/event/state; }
+    function regOpen() {
+      return !exists(statePath()) || get(statePath()).data.regOpen == true;
+    }
+    function bracketNotStarted() {
+      return !exists(statePath()) || get(statePath()).data.seeds == null;
+    }
+    function okText(v, lo, hi) { return v is string && v.size() >= lo && v.size() <= hi; }
+    function okPlayer(d) {
+      return d.keys().hasOnly(['tag', 'main', 'createdAt', 'paid', 'checkedIn'])
+        && okText(d.tag, 1, 24) && okText(d.main, 0, 30);
+    }
+    function isSelf(pid) { return request.auth != null && request.auth.uid == pid; }
+
+    match /players/{pid} {
+      allow read: if true;
+      allow create: if isAdmin() || (
+        isSelf(pid) && regOpen() && bracketNotStarted()
+        && okPlayer(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.paid == false
+        && request.resource.data.checkedIn == false
+      );
+      allow update: if isAdmin() || (
+        isSelf(pid) && bracketNotStarted()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tag', 'main'])
+        && okPlayer(request.resource.data)
+      );
+      allow delete: if isAdmin() || (isSelf(pid) && bracketNotStarted());
+    }
+
+    match /contacts/{pid} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() || (
+        isSelf(pid)
+        && request.resource.data.keys().hasOnly(['contact'])
+        && okText(request.resource.data.contact, 1, 80)
+      );
+      allow delete: if isAdmin() || isSelf(pid);
+    }
+
+    match /event/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}
